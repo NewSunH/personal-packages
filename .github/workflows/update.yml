@@ -65,6 +65,7 @@ jobs:
         if: steps.changes.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
         run: |
           nix build --no-link \
+            .#codex \
             .#deepseek-harness \
             .#deepseek-harness-desktop \
             .#dsh \

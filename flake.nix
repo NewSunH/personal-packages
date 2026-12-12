@@ -32,6 +32,7 @@
         akizip = final.callPackage ./packages/akizip { };
         apple-emoji-ttf = final.callPackage ./packages/apple-emoji-ttf { };
         classin = final.callPackage ./packages/classin { };
+        codex = final.callPackage ./packages/codex { };
         doq = final.callPackage ./packages/doq { };
         dsh = final.callPackage ./packages/dsh { };
         deepseek-harness = final.callPackage ./packages/deepseek-harness/package.nix { };
@@ -98,6 +99,7 @@
             apple-emoji-ttf
             ariang
             classin
+            codex
             doq
             dsh
             deepseek-harness
