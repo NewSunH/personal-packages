@@ -6,6 +6,7 @@ Personal Nix packages shared by the NewSunH NixOS configurations.
 
 - `apple-emoji-ttf`: Apple Color Emoji Linux TTF from upstream releases
 - `classin`: ClassIn online classroom client (official x86_64 Linux binary)
+- `codex` packages the Codex CLI and its companion tools from OpenAI's latest stable x86_64 Linux release.
 - `naiveproxy-bin`: upstream x86_64 Linux release binary
 - `ariang`: AriaNg web interface with a desktop launcher
 - `doq`: reader mode and color schemes add-on for PDF.js
@@ -34,6 +35,7 @@ revision and maximize binary-cache hits:
 inputs.personal-packages.packages.x86_64-linux.naiveproxy-bin
 inputs.personal-packages.packages.x86_64-linux.ariang
 inputs.personal-packages.packages.x86_64-linux.classin
+inputs.personal-packages.packages.x86_64-linux.codex
 inputs.personal-packages.packages.x86_64-linux.doq
 inputs.personal-packages.packages.x86_64-linux.dsh
 inputs.personal-packages.packages.x86_64-linux.deepseek-harness
@@ -78,7 +80,7 @@ Run every updater:
 Or update selected sources:
 
 ```console
-./scripts/update apple-emoji naiveproxy ariang classin uosc-danmaku rime-gram rime-schema
+./scripts/update apple-emoji naiveproxy ariang classin codex uosc-danmaku rime-gram rime-schema
 ```
 
 The scheduled GitHub workflow checks daily at 00:00 UTC (08:00 Singapore time).

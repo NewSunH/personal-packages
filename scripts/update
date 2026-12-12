@@ -155,6 +155,22 @@ update_classin() {
   write_source packages/classin/source.json "$version" "$url" "$hash"
 }
 
+update_codex() {
+  local release version asset url hash
+
+  echo "Updating Codex metadata..."
+  release="$(github_get "https://api.github.com/repos/openai/codex/releases/latest")"
+  version="$(jq --raw-output --exit-status '
+    select(.draft == false and .prerelease == false)
+    | .tag_name | capture("^rust-v(?<version>[0-9]+\\.[0-9]+\\.[0-9]+)$").version
+  ' <<<"$release")"
+  asset="$(release_asset "$release" "codex-package-x86_64-unknown-linux-musl.tar.zst")"
+  url="$(jq --raw-output --exit-status '.browser_download_url' <<<"$asset")"
+  hash="$(flat_hash "$asset")"
+
+  write_source packages/codex/source.json "$version" "$url" "$hash"
+}
+
 update_doq() {
   local commit package_file rev date upstream_version version url hash
 
@@ -256,6 +272,7 @@ update_all() {
   update_naiveproxy
   update_ariang
   update_classin
+  update_codex
   update_doq
   update_hyprexpo
   update_scrolloverview
@@ -285,6 +302,9 @@ for target in "$@"; do
     classin)
       update_classin
       ;;
+    codex)
+      update_codex
+      ;;
     doq)
       update_doq
       ;;
@@ -305,7 +325,7 @@ for target in "$@"; do
       ;;
     *)
       echo "unknown target: $target" >&2
-      echo "expected one of: all, apple-emoji, naiveproxy, ariang, classin, doq, hyprexpo, scrolloverview, uosc-danmaku, rime-gram, rime-schema" >&2
+      echo "expected one of: all, apple-emoji, naiveproxy, ariang, classin, codex, doq, hyprexpo, scrolloverview, uosc-danmaku, rime-gram, rime-schema" >&2
       exit 2
       ;;
   esac
