@@ -24,8 +24,6 @@ jobs:
         run: nix build --no-link .#akizip
       - name: Build official-source DSH CLI and Linux desktop
         run: nix build --no-link .#deepseek-harness .#deepseek-harness-desktop
-      - name: Check DSH configuration seeding
-        run: python3 modules/home-manager/test-seed-config.py
       - name: Build DSH and check both profiles without credentials
         run: |
           nix build .#dsh

@@ -118,5 +118,6 @@
       );
 
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt-tree);
+      checks = forAllSystems (system: import ./checks.nix { pkgs = nixpkgs.legacyPackages.${system}; });
     };
 }
