@@ -69,6 +69,8 @@ jobs:
             .#deepseek-harness \
             .#deepseek-harness-desktop \
             .#dsh \
+            .#hyprexpo \
+            .#scrolloverview \
             .#naiveproxy-bin \
             .#ariang \
             .#uosc-danmaku \

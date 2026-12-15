@@ -19,19 +19,21 @@ hyprlandPlugins.mkHyprlandPlugin {
     inherit (source) rev hash;
   };
 
-  # main 分支对应发行版 Hyprland（hyprpm 的 commit_pins 面向正式版），
-  # new-release 分支跟踪 Hyprland git master（0.57-dev 头文件布局），
-  # 与 nixpkgs 的发行版 hyprland 不匹配，故此处固定 main。
+  # All plugin sources are at the root. Recursive discovery picks up Meson's compiler probes.
+  postPatch = ''
+    substituteInPlace meson.build \
+      --replace-fail "'find', '.', '-name'" "'find', '.', '-maxdepth', '1', '-name'"
+  '';
+
   nativeBuildInputs = [
     meson
     ninja
   ];
 
-  # 仓库同时带 CMakeLists.txt 和 meson.build；上游 flake 明确禁掉 CMake 走
-  # Makefile，这里按 hyprexpo 的方式强制走 meson 构建。
+  # Upstream ships both build systems. Use Meson like hyprexpo.
   dontUseCmakeConfigure = true;
 
-  # 供 scripts/generate-plugin-version.sh 读取（hyprctl plugin list 显示版本）。
+  # The version generator cannot read Git metadata in the sandbox.
   SCROLLOVERVIEW_BUILD_VERSION = source.version;
 
   meta = {
