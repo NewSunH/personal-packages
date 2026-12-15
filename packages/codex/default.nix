@@ -17,7 +17,12 @@ stdenv.mkDerivation {
   inherit (source) version;
 
   src = fetchurl { inherit (source) url hash; };
-  nativeBuildInputs = [ installShellFiles jq patchelf zstd ];
+  nativeBuildInputs = [
+    installShellFiles
+    jq
+    patchelf
+    zstd
+  ];
   dontUnpack = true;
   dontConfigure = true;
   dontBuild = true;
