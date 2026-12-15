@@ -69,6 +69,12 @@ project states that Apple owns the emoji assets and that they are not covered by
 the repository's MIT license, so consumers fetch the TTF directly from its
 GitHub release.
 
+## Development
+
+Use `nix fmt` to format Nix files and `nix flake check` to run the [checks](checks.nix).
+CI also builds both Hyprland plugins against the locked headers.
+Run `nix develop` for the tools, or review [`.envrc`](.envrc) and run `direnv allow` for automatic loading.
+
 ## Update sources
 
 Run every updater:
