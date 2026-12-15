@@ -119,5 +119,23 @@
 
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt-tree);
       checks = forAllSystems (system: import ./checks.nix { pkgs = nixpkgs.legacyPackages.${system}; });
+      devShells = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          default = pkgs.mkShellNoCC {
+            packages = with pkgs; [
+              nixfmt-tree
+              nixfmt
+              shellcheck
+              python3
+              (lib.getBin curl)
+              (lib.getBin jq)
+            ];
+          };
+        }
+      );
     };
 }
