@@ -19,11 +19,11 @@
     "rime-wanxiang-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1798207658,
-        "narHash": "sha256-Nek+IzXDSv0DLktw7fRPZBasPlzwZVDUGCm9yDRaJcI=",
+        "lastModified": 1798420398,
+        "narHash": "sha256-3SE4JDvHZLwDwEtjx6KICdr4uX2AdcH/rbiJcamdfow=",
         "owner": "amzxyz",
         "repo": "rime-wanxiang",
-        "rev": "95cb5af0583c52dc7df2569395561b519c0c4020",
+        "rev": "0fa927aa0fd036e1e90ae9925fbd14f51c493a44",
         "type": "github"
       },
       "original": {
