@@ -1,0 +1,6 @@
+{
+  "name": "desktop-bridge",
+  "version": "0.1.0",
+  "description": "Use the connected Linux desktop's Codex sandbox from a trusted SSH host.",
+  "mcpServers": "./.mcp.json"
+}

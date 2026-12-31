@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "desktop_bridge": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["-I", "./mcp.py"],
+      "cwd": ".",
+      "tool_timeout_sec": 135
+    }
+  }
+}

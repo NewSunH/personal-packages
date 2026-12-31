@@ -33,6 +33,7 @@
         apple-emoji-ttf = final.callPackage ./packages/apple-emoji-ttf { };
         classin = final.callPackage ./packages/classin { };
         codex = final.callPackage ./packages/codex { };
+        codex-desktop-bridge = final.callPackage ./packages/codex-desktop-bridge { };
         doq = final.callPackage ./packages/doq { };
         dsh = final.callPackage ./packages/dsh { };
         deepseek-harness = final.callPackage ./packages/deepseek-harness/package.nix { };
@@ -100,6 +101,7 @@
             ariang
             classin
             codex
+            codex-desktop-bridge
             doq
             dsh
             deepseek-harness
