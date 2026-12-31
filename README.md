@@ -7,6 +7,7 @@ Personal Nix packages shared by the NewSunH NixOS configurations.
 - `apple-emoji-ttf`: Apple Color Emoji Linux TTF from upstream releases
 - `classin`: ClassIn online classroom client (official x86_64 Linux binary)
 - `codex` packages the Codex CLI and its companion tools from OpenAI's latest stable x86_64 Linux release.
+- [`codex-desktop-bridge`](packages/codex-desktop-bridge/README.md) connects an SSH chat to the Linux desktop sandbox while ChatGPT is connected.
 - `naiveproxy-bin`: upstream x86_64 Linux release binary
 - `ariang`: AriaNg web interface with a desktop launcher
 - `doq`: reader mode and color schemes add-on for PDF.js

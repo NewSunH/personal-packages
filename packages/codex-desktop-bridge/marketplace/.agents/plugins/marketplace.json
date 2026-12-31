@@ -1,0 +1,10 @@
+{
+  "name": "desktop-local",
+  "interface": {"displayName": "Desktop tools"},
+  "plugins": [{
+    "name": "desktop-bridge",
+    "source": {"source": "local", "path": "./plugins/desktop-bridge"},
+    "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+    "category": "Productivity"
+  }]
+}
