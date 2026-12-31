@@ -29,6 +29,33 @@ class Tests(unittest.TestCase):
         self.root.mkdir()
         self.box = bridge.Sandbox(self.base, [self.root])
 
+    def test_configured(self):
+        dot = self.base / ".codex"
+        (dot / "desktop-bridge").mkdir(parents=True)
+        extra = self.base / "extra"
+        extra.mkdir()
+        (dot / "desktop-bridge/config.toml").write_text(f'host = "clab"\nsandbox_roots = ["{extra}"]\n')
+        def trust(level):
+            (dot / "config.toml").write_text(
+                f'[projects."{extra}"]\ntrust_level = "trusted"\n[projects."{self.root}"]\ntrust_level = "{level}"')
+        trust("trusted")
+        marker = self.root / ".codex/desktop-bridge.toml"
+        marker.parent.mkdir()
+        off = ("clab", [extra], [])
+        self.assertEqual(bridge.configured(self.base), off)
+        cfg = '[handoff]\nenabled=true\nstrategy="same-path"\n[environment]\nhosts=["local","clab"]'
+        for bad in ("[broken", cfg.replace("true", "false"), cfg.replace("clab", "other")):
+            marker.write_text(bad)
+            self.assertEqual(bridge.configured(self.base), off)
+        marker.write_text(cfg)
+        self.assertEqual(bridge.configured(self.base), ("clab", [extra, self.root], [self.root]))
+        trust("untrusted")
+        self.assertEqual(bridge.configured(self.base), off)
+        trust("trusted")
+        other = marker.rename(self.base / "other")
+        marker.symlink_to(other)
+        self.assertEqual(bridge.configured(self.base), off)
+
     def test_projection(self):
         profile = tomllib.loads(bridge.profile([self.root]))["permissions"]["bridge"]
         self.assertFalse(profile["network"]["enabled"])

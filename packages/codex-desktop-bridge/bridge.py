@@ -17,11 +17,60 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 
 MARKET = Path(__file__).resolve().parent / "marketplace"
 REMOTE = Path.home() / ".codex/desktop-bridge"
 SSH = ["ssh", "-T", "-oBatchMode=yes", "-oControlMaster=no", "-oControlPath=none",
        "-oConnectTimeout=8", "-oServerAliveInterval=15", "-oServerAliveCountMax=2"]
+
+
+def settings(path):
+    if path.is_symlink() or not path.is_file():
+        return {}
+    with path.open("rb") as f:
+        return tomllib.load(f)
+
+
+def configured(home=None):
+    """Only read explicit, trusted projects. Never discover hosts in repository files."""
+    home = home or Path.home()
+    user = home / ".codex"
+    try:
+        common = settings(user / "desktop-bridge/config.toml")
+        trusted = settings(user / "config.toml").get("projects", {})
+    except (OSError, ValueError):
+        return None, [], []
+    host = common.get("host")
+    roots, handoff = [], []
+    if not isinstance(host, str) or not host or host.startswith("-"):
+        return None, [], []
+    sandbox_roots = common.get("sandbox_roots", [])
+    if not isinstance(trusted, dict) or not isinstance(sandbox_roots, list):
+        return None, [], []
+    for name, entry in trusted.items():
+        root = Path(name)
+        if (not isinstance(entry, dict) or entry.get("trust_level") != "trusted" or not root.is_relative_to(home)
+                or root == home or root.resolve() != root or not root.is_dir()):
+            continue
+        if name in sandbox_roots:
+            roots.append(root)
+        directory = root / ".codex"
+        config = directory / "desktop-bridge.toml"
+        if directory.is_symlink() or config.is_symlink() or not config.is_file():
+            continue
+        try:
+            if config.stat().st_size > 65536 or config.stat().st_uid != os.getuid():
+                continue
+            data = settings(config)
+            opt = data.get("handoff", {})
+            hosts = data.get("environment", {}).get("hosts", [])
+            if (opt.get("enabled") is True and opt.get("strategy") == "same-path"
+                    and hosts in (["local", host], [host, "local"])):
+                handoff.append(root)
+        except (OSError, ValueError, AttributeError):
+            continue
+    return host, list(dict.fromkeys(roots + handoff)), handoff
 
 
 def install(host):
@@ -213,7 +262,7 @@ cat >/dev/null"""
                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
 
 
-def serve(host, roots, runtime, desktop_fd, proxy_fd):
+def serve(host, roots, runtime, desktop_fd, proxy_fd, dynamic=False):
     with tempfile.TemporaryDirectory(dir=runtime, prefix="session-") as tmp:
         directory = Path(tmp)
         local = directory / "bridge.sock"
@@ -222,6 +271,8 @@ def serve(host, roots, runtime, desktop_fd, proxy_fd):
             with tunnel(host, local) as ssh:
                 try:
                     while ssh.poll() is None:
+                        if dynamic and configured()[:2] != (host, roots):
+                            return
                         ready, _, _ = select.select([server, desktop_fd, proxy_fd], [], [], 1)
                         if desktop_fd in ready or proxy_fd in ready:
                             return
@@ -252,7 +303,11 @@ def watch(pid, host, roots):
         desktop_fd = os.pidfd_open(pid)
         stack.callback(os.close, desktop_fd)
         while not select.select([desktop_fd], [], [], 1.5)[0]:
-            proxy = find_proxy(pid, host)
+            dynamic = roots is None
+            target, paths = configured()[:2] if dynamic else (host, roots)
+            if not paths:
+                continue
+            proxy = find_proxy(pid, target)
             if proxy is None:
                 continue
             try:
@@ -260,8 +315,8 @@ def watch(pid, host, roots):
             except ProcessLookupError:
                 continue
             try:
-                if find_proxy(pid, host) == proxy:
-                    serve(host, roots, runtime, desktop_fd, proxy_fd)
+                if find_proxy(pid, target) == proxy:
+                    serve(target, paths, runtime, desktop_fd, proxy_fd, dynamic)
             finally:
                 os.close(proxy_fd)
 
@@ -272,12 +327,20 @@ def main():
     setup = commands.add_parser("install")
     setup.add_argument("host")
     watcher = commands.add_parser("watch")
-    watcher.add_argument("host")
+    commands.add_parser("projects")
+    watcher.add_argument("host", nargs="?")
     watcher.add_argument("--pid", type=int, required=True)
-    watcher.add_argument("--root", type=Path, action="append", required=True)
+    watcher.add_argument("--root", type=Path, action="append")
     args = parser.parse_args()
     if args.action == "install":
         install(args.host)
+    elif args.action == "projects":
+        host, roots, handoff = configured()
+        print(json.dumps({"host": host, "roots": list(map(str, roots)), "handoff": list(map(str, handoff))}))
+    elif not args.host and not args.root:
+        watch(args.pid, None, None)
+    elif not args.host or not args.root:
+        parser.error("Specify both a host and --root, or omit both for project discovery")
     else:
         roots = [p.expanduser().absolute() for p in args.root]
         for path in roots:

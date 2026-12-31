@@ -1,8 +1,8 @@
 # Codex desktop bridge
 
-Use a Linux laptop's Codex sandbox from a trusted Codex SSH host. The desktop
-project and its chat history stay on that host. Keep normal edits there. Use the
-plugin for tasks that need the laptop's toolchain or its copy of a file.
+Use a Linux laptop's Codex sandbox from a trusted Codex SSH host. The default
+keeps the project and chats on the SSH host. Independent primary Git checkouts
+can also opt into same-path chat handoff.
 
 ## Install
 
@@ -21,18 +21,69 @@ discovery requests offline. Its tools are `desktop_bridge.status`, `exec` and
 `view_image`. Start the watcher from the same launcher as the desktop app.
 
 ```bash
-codex-desktop-bridge watch my-server --pid "$$" \
-  --root "$HOME/Documents/notes" --root "$HOME/Projects/writer" </dev/null &
+codex-desktop-bridge watch --pid "$$" </dev/null &
 exec /absolute/path/to/chatgpt "$@"
 ```
 
-Use absolute paths to existing workspace directories. Put the desktop Codex CLI
+Use `~/.codex/desktop-bridge/config.toml` for the trusted SSH alias and any
+sandbox-only roots. Only trusted projects in the local Codex configuration
+are eligible. Use the actual absolute paths for your machine.
+
+```toml
+host = "clab"
+sandbox_roots = ["/home/example/docs"]
+```
+
+Put the desktop Codex CLI
 on the watcher's PATH. To attach to a running instance, supply its main PID.
 The watcher checks the desktop's process tree for its SSH app-server proxy.
 It runs one separate reverse SSH connection while that proxy exists. Desktop
 auto-connect may keep the proxy alive even without an open project tab.
 A disconnect ends the session and discards scratch files. No systemd, inbound
 SSH on the laptop, TCP listeners or edits to SSH configuration are required.
+
+## Same-path handoff
+
+Use `bridge.withDesktop pkgs.chatgpt` with the tested Linux desktop build
+26.1218.51550. This version-specific patch checks the original modules during
+the build. Review the patch anchors and tests when upgrading Desktop.
+
+In the local project menu, choose **切换同路径接力** or create
+`.codex/desktop-bridge.toml` at the checkout root. Keep this opt-in local.
+The menu defaults to the alias `clab`. Match the user configuration if
+you use another alias.
+
+```toml
+[handoff]
+enabled = true
+strategy = "same-path"
+
+[environment]
+hosts = ["local", "clab"]
+```
+
+Verify the list with `codex-desktop-bridge projects`. Both hosts need
+the same primary Git root. Use Desktop's handoff destination menu in an idle
+project chat. The target gets a fork with a new ID in the target project.
+Keep archived parent sessions for paginated history. A failed transfer may
+leave an imported parent or a fork on the destination. Check both hosts before
+retrying. File synchronization remains independent. The patch skips the Git
+snapshot, branch switch, stash and worktree steps for the configured pair.
+
+Enable the reverse direction for tools in local chats by registering the
+package executable in the local `~/.codex/config.toml`.
+
+```toml
+[mcp_servers.clab_bridge]
+command = "codex-project-peer"
+tool_timeout_sec = 145
+```
+
+Each invocation checks the project flag again and uses a fresh SSH sandbox
+with only the selected remote root. Start a new chat at the root after
+changing projects. Codex keeps the MCP process's starting directory even
+if you change directories in an existing chat. Toggle the flag off to
+return to normal handoff behavior. Reopen Desktop to refresh cached menus.
 
 ## Trust and limits
 
