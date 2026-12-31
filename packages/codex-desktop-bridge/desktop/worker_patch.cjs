@@ -56,7 +56,6 @@ async function transferRollout(params, from, to, source, target, uuid, signal, r
       if (saved.code !== 0) throw Error('Could not publish session. Check for an existing target copy.');
     }
     report?.(step, 'completed');
-    report?.('apply-changes-to-worktree', 'skipped');
     // After the fork, Desktop's cleanup-host-handoff-transfer removes our copy.
     return l$({status: 'success', desktopBridgeSamePath: true, rolloutPath, session,
                worktreeGitRoot: target.root, worktreeWorkspaceRoot: cwd});

@@ -104,7 +104,7 @@ for (const reverse of [false, true]) {
     assert.equal(result.rolloutPath, copy);
     assert.deepEqual(f.calls, [[cwd, remoteId]]);
     assert.deepEqual([...f.files], [[copy,data]]);
-    assert.deepEqual(f.events.at(-1), ['apply-changes-to-worktree','skipped']);
+    assert.deepEqual(f.events.at(-1), ['transfer-host-artifacts','completed']);
     assert.equal((await f.cleanup()).success, true);
     assert.deepEqual(f.removed, [directory]);
     assert.equal(f.files.size, 0);

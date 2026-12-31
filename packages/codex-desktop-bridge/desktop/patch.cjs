@@ -82,6 +82,7 @@ function renderer(src) {
       (await p.V("git").request({method:"git-origins",params:{
         hostConfig:peer,dirs:[y],operationSource:"local_remote_dropdown"
       }})).origins.some(row=>row.dir===y&&row.desktopBridgeRemote===peer.id);
+    if(n===""&&!same)return{status:"error",message:"请核对同路径接力设置和对端的项目目录。"};
     const paged=L?.historyMode==="paginated";
     if(paged&&!same)`);
   s = replace(s, 'let{worktreesSegment:j}=await s.K(T.id)', 'let{worktreesSegment:j}=same?{}:await s.K(T.id)');
@@ -114,7 +115,7 @@ if (require.main===module) {
     return path.join(web,names[0]);
   }
   for (const [file, fn] of [[workerPath, s=>worker(s,binary)], [chunk('509236'),renderer],
-             [chunk('206043'),dropdown], [chunk('116919'),require('./menu_patch.cjs')]]) {
+             [chunk('206043'),dropdown], [chunk('647747'),require('./footer_patch.cjs')], [chunk('116919'),require('./menu_patch.cjs')]]) {
     fs.writeFileSync(file, fn(fs.readFileSync(file,'utf8')));
   }
 }

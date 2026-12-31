@@ -189,3 +189,9 @@ test('no-origin repo is paired only with its configured connected peer',()=>{
     }
   }
 });
+
+test('a disabled branchless transfer cannot fall back to native Git', async()=>{
+  const {result,get}=await execute({full:true,origins:[]});
+  assert.equal(result.status,'error');
+  for(const op of ['worktrees','reuse','move-thread-to-host-worktree','fork','owner']) assert.ok(!get(op),op);
+});

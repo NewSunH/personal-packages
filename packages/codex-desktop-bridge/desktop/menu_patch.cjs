@@ -62,6 +62,7 @@ function desktopBridgeMenu(scope, project) {
         }
         const result = await files.write({hostId: 'local', path, bytes: new TextEncoder().encode(text), ifMatch: etag});
         if (result.outcome !== 'saved') throw Error('Write conflict');
+        if (typeof window !== 'undefined') window.dispatchEvent(new Event('desktop-bridge-changed'));
         toast.success((enabled ? '已开启' : '已关闭') + '同路径接力 · ' + (project.label || root));
       } catch {
         toast.danger('无法切换同路径接力，请检查此项目的 .codex/desktop-bridge.toml', {errorAnalytics: {toastId: 'desktopBridge.toggleFailed'}});

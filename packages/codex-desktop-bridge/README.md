@@ -63,7 +63,7 @@ hosts = ["local", "clab"]
 ```
 
 Verify the list with `codex-desktop-bridge projects`. Both hosts need
-the same primary Git root. Use Desktop's handoff destination menu in an idle
+the same primary Git root. Use the host button beside the permissions control in an idle
 project chat. The target gets a fork with a new ID in the target project.
 Keep archived parent sessions for paginated history. A failed transfer may
 leave an imported parent or a fork on the destination. Check both hosts before
