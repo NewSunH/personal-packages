@@ -11,6 +11,12 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
+    # Keep the upstream Linux packaging hooks independent of the NixOS lock.
+    chatgpt-nixpkgs = {
+      url = "github:NixOS/nixpkgs/0a961f2ba865a8881a7689536f72d7a37a9b0c9b";
+      flake = false;
+    };
+
     rime-wanxiang-src = {
       url = "github:amzxyz/rime-wanxiang";
       flake = false;
@@ -21,6 +27,7 @@
     {
       self,
       nixpkgs,
+      chatgpt-nixpkgs,
       rime-wanxiang-src,
       ...
     }:
@@ -31,6 +38,16 @@
       overlay = final: _prev: {
         akizip = final.callPackage ./packages/akizip { };
         apple-emoji-ttf = final.callPackage ./packages/apple-emoji-ttf { };
+        chatgpt =
+          (final.callPackage "${chatgpt-nixpkgs}/pkgs/by-name/ch/chatgpt/package.nix" { }).overrideAttrs
+            (old: {
+              passthru = old.passthru // {
+                sources = old.passthru.sources // {
+                  x86_64-linux = final.lib.importJSON ./packages/chatgpt/source.json;
+                };
+              };
+            });
+        chatgpt-bridged = final.codex-desktop-bridge.withDesktop final.chatgpt;
         classin = final.callPackage ./packages/classin { };
         codex = final.callPackage ./packages/codex { };
         codex-desktop-bridge = final.callPackage ./packages/codex-desktop-bridge { };
@@ -87,6 +104,8 @@
               builtins.elem (package.pname or "") [
                 "7zz"
                 "apple-emoji-ttf"
+                "chatgpt"
+                "chatgpt-primary-runtime"
                 "classin"
                 "dsh"
                 "uasm"
@@ -99,6 +118,8 @@
             akizip
             apple-emoji-ttf
             ariang
+            chatgpt
+            chatgpt-bridged
             classin
             codex
             codex-desktop-bridge
@@ -120,7 +141,13 @@
       );
 
       formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt-tree);
-      checks = forAllSystems (system: import ./checks.nix { pkgs = nixpkgs.legacyPackages.${system}; });
+      checks = forAllSystems (
+        system:
+        import ./checks.nix {
+          pkgs = nixpkgs.legacyPackages.${system};
+          inherit (self.packages.${system}) chatgpt-bridged codex;
+        }
+      );
       devShells = forAllSystems (
         system:
         let

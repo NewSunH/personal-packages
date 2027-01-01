@@ -1,0 +1,14 @@
+{
+  "version": "26.1218.102019",
+  "src": {
+    "url": "https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_26.1218.102019_amd64.deb",
+    "hash": "sha256-G1G9SEyiwUj9e+4fECVNzpV1DcjIhT1uiqnBAHK26Qs="
+  },
+  "primaryRuntime": {
+    "version": "26.1221.11919",
+    "src": {
+      "url": "https://persistent.oaistatic.com/codex-primary-runtime/26.1221.11919/codex-primary-runtime-linux-x64-26.1221.11919.tar.xz",
+      "hash": "sha256-P8p214mAn7wbeQcVRMbvj8LLUZkVUV20roSj4BuyUak="
+    }
+  }
+}

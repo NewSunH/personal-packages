@@ -18,9 +18,15 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      # A new desktop bundle may need a hook update. Keep the other packages moving.
+      fail-fast: false
+      matrix:
+        track: [package, desktop]
     env:
       BASE_BRANCH: ${{ github.event.repository.default_branch }}
-      UPDATE_BRANCH: automation/package-updates
+      UPDATE_BRANCH: automation/${{ matrix.track }}-updates
+      TRACK: ${{ matrix.track }}
 
     steps:
       - uses: actions/checkout@v6
@@ -34,10 +40,12 @@ jobs:
       - name: Update package metadata
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: ./scripts/update
-
-      - name: Check flake
-        run: nix flake check --show-trace
+        run: |
+          if [[ "$TRACK" == desktop ]]; then
+            ./scripts/update codex chatgpt
+          else
+            ./scripts/update packages
+          fi
 
       - name: Detect changes
         id: changes
@@ -48,24 +56,32 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build Apple Color Emoji without a public binary cache
+      - name: Check the flake, both desktop bundles and the Codex protocol
         if: steps.changes.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        run: nix flake check --show-trace --print-build-logs
+
+      - name: Build Apple Color Emoji without a public binary cache
+        if: matrix.track == 'package' && (steps.changes.outputs.changed == 'true' || github.event_name == 'workflow_dispatch')
         run: nix build --no-link .#apple-emoji-ttf
 
       - name: Build ClassIn before publishing updates
-        if: steps.changes.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        if: matrix.track == 'package' && (steps.changes.outputs.changed == 'true' || github.event_name == 'workflow_dispatch')
         run: nix build --no-link .#classin
 
       - uses: cachix/cachix-action@v17
+        if: steps.changes.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
         with:
           name: newsunh
           authToken: "${{ secrets.CACHIX_AUTH_TOKEN }}"
 
+      - name: Cache the tested CLI
+        if: matrix.track == 'desktop' && (steps.changes.outputs.changed == 'true' || github.event_name == 'workflow_dispatch')
+        run: nix path-info .#codex | cachix push newsunh
+
       - name: Build cacheable packages
-        if: steps.changes.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        if: matrix.track == 'package' && (steps.changes.outputs.changed == 'true' || github.event_name == 'workflow_dispatch')
         run: |
           nix build --no-link \
-            .#codex \
             .#deepseek-harness \
             .#deepseek-harness-desktop \
             .#dsh \
@@ -84,7 +100,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch --create "$UPDATE_BRANCH"
           git add flake.lock packages/*/source.json
-          git commit --message "chore: update package sources"
+          git commit --message "chore: update $TRACK sources"
           git push --force origin "HEAD:refs/heads/$UPDATE_BRANCH"
 
       - name: Open update pull request
@@ -96,7 +112,7 @@ jobs:
             gh pr create \
               --base "$BASE_BRANCH" \
               --head "$UPDATE_BRANCH" \
-              --title "chore: update package sources" \
+              --title "chore: update $TRACK sources" \
               --body "Automated package source and flake input updates."
           fi
 

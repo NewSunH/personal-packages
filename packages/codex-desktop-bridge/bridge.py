@@ -32,22 +32,51 @@ def settings(path):
         return tomllib.load(f)
 
 
-def configured(home=None):
+def project_config(data, home, root, host, trusted):
+    project = data.get("project")
+    if not isinstance(project, dict) or project.get("enabled", True) is not True:
+        return None
+    hosts = project.get("hosts")
+    default = project.get("default_host", "local")
+    if hosts not in (["local", host], [host, "local"]) or default not in hosts:
+        return None
+    roots = {}
+    for name in hosts:
+        paths = data.get("environment", {}).get(name, {}).get("roots", [])
+        if not isinstance(paths, list):
+            return None
+        roots[name] = [str(root)]
+        for raw in paths:
+            if not isinstance(raw, str) or "\0" in raw:
+                return None
+            path = home / raw[2:] if raw.startswith("~/") else Path(raw)
+            if path == home or not path.is_relative_to(home) or ".." in path.parts:
+                return None
+            if name == "local" and (path.resolve(strict=True) != path or not path.is_dir() or
+                                    trusted.get(str(path), {}).get("trust_level") != "trusted"):
+                return None
+            if str(path) not in roots[name]:
+                roots[name].append(str(path))
+    return dict(root=str(root), hosts=hosts, defaultHost=default, roots=roots)
+
+
+def policy(home=None):
     """Only read explicit, trusted projects. Never discover hosts in repository files."""
     home = home or Path.home()
     user = home / ".codex"
+    empty = None, [], [], []
     try:
         common = settings(user / "desktop-bridge/config.toml")
         trusted = settings(user / "config.toml").get("projects", {})
     except (OSError, ValueError):
-        return None, [], []
+        return empty
     host = common.get("host")
-    roots, handoff = [], []
-    if not isinstance(host, str) or not host or host.startswith("-"):
-        return None, [], []
+    roots, handoff, projects = [], [], []
+    if not isinstance(host, str) or not host or host.startswith("-") or host == "local":
+        return empty
     sandbox_roots = common.get("sandbox_roots", [])
     if not isinstance(trusted, dict) or not isinstance(sandbox_roots, list):
-        return None, [], []
+        return empty
     for name, entry in trusted.items():
         root = Path(name)
         if (not isinstance(entry, dict) or entry.get("trust_level") != "trusted" or not root.is_relative_to(home)
@@ -63,6 +92,12 @@ def configured(home=None):
             if config.stat().st_size > 65536 or config.stat().st_uid != os.getuid():
                 continue
             data = settings(config)
+            if "project" in data:
+                project = project_config(data, home, root, host, trusted)
+                if project:
+                    projects.append(project)
+                    handoff.append(root)
+                continue
             opt = data.get("handoff", {})
             hosts = data.get("environment", {}).get("hosts", [])
             if (opt.get("enabled") is True and opt.get("strategy") == "same-path"
@@ -70,7 +105,11 @@ def configured(home=None):
                 handoff.append(root)
         except (OSError, ValueError, AttributeError):
             continue
-    return host, list(dict.fromkeys(roots + handoff)), handoff
+    return host, list(dict.fromkeys(roots + handoff)), handoff, projects
+
+
+def configured(home=None):
+    return policy(home)[:3]
 
 
 def install(host):
@@ -262,17 +301,22 @@ cat >/dev/null"""
                             stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
 
 
-def serve(host, roots, runtime, desktop_fd, proxy_fd, dynamic=False):
+def serve(host, roots, runtime, desktop_fd, proxy_fd, dynamic=False, projects=None):
     with tempfile.TemporaryDirectory(dir=runtime, prefix="session-") as tmp:
         directory = Path(tmp)
         local = directory / "bridge.sock"
-        with socketserver.ThreadingUnixStreamServer(str(local), Handler) as server:
+        with socketserver.ThreadingUnixStreamServer(str(local), Handler) as server, contextlib.ExitStack() as stack:
             server.sandbox = Sandbox(directory, roots)
+            if projects:
+                import environments
+                stack.enter_context(environments.watch(host, SSH, directory, REMOTE))
             with tunnel(host, local) as ssh:
                 try:
                     while ssh.poll() is None:
-                        if dynamic and configured()[:2] != (host, roots):
-                            return
+                        if dynamic:
+                            target, paths, _, current = policy()
+                            if (target, paths, current) != (host, roots, projects):
+                                return
                         ready, _, _ = select.select([server, desktop_fd, proxy_fd], [], [], 1)
                         if desktop_fd in ready or proxy_fd in ready:
                             return
@@ -287,12 +331,31 @@ def serve(host, roots, runtime, desktop_fd, proxy_fd, dynamic=False):
                         ssh.kill()
 
 
-def watch(pid, host, roots):
-    os.umask(0o077)
+def runtime_dir():
     runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "codex-desktop-bridge"
     runtime.mkdir(exist_ok=True, mode=0o700)
     if runtime.is_symlink() or runtime.stat().st_uid != os.getuid() or runtime.stat().st_mode & 0o077:
         raise PermissionError("Unsafe bridge directory")
+    return runtime
+
+
+def environment(root, core):
+    host, _, _, projects = policy()
+    if not any(p["root"] == root for p in projects):
+        raise ValueError("Project is not enabled")
+    if core not in ("local", host, "remote-ssh-discovered:" + host):
+        raise ValueError("Unexpected Codex host")
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(2)
+        client.connect(str(runtime_dir() / "environment.sock"))
+        client.sendall(b"L" if core == "local" else b"R")
+        with client.makefile("rb") as response:
+            return json.loads(response.readline(4096))
+
+
+def watch(pid, host, roots):
+    os.umask(0o077)
+    runtime = runtime_dir()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     with (runtime / f"watch-{pid}").open("w") as lock, contextlib.ExitStack() as stack:
         try:
@@ -304,7 +367,7 @@ def watch(pid, host, roots):
         stack.callback(os.close, desktop_fd)
         while not select.select([desktop_fd], [], [], 1.5)[0]:
             dynamic = roots is None
-            target, paths = configured()[:2] if dynamic else (host, roots)
+            target, paths, _, projects = policy() if dynamic else (host, roots, [], [])
             if not paths:
                 continue
             proxy = find_proxy(pid, target)
@@ -316,7 +379,7 @@ def watch(pid, host, roots):
                 continue
             try:
                 if find_proxy(pid, target) == proxy:
-                    serve(target, paths, runtime, desktop_fd, proxy_fd, dynamic)
+                    serve(target, paths, runtime, desktop_fd, proxy_fd, dynamic, projects)
             finally:
                 os.close(proxy_fd)
 
@@ -328,6 +391,9 @@ def main():
     setup.add_argument("host")
     watcher = commands.add_parser("watch")
     commands.add_parser("projects")
+    native = commands.add_parser("environment")
+    native.add_argument("root")
+    native.add_argument("core")
     watcher.add_argument("host", nargs="?")
     watcher.add_argument("--pid", type=int, required=True)
     watcher.add_argument("--root", type=Path, action="append")
@@ -335,8 +401,14 @@ def main():
     if args.action == "install":
         install(args.host)
     elif args.action == "projects":
-        host, roots, handoff = configured()
-        print(json.dumps({"host": host, "roots": list(map(str, roots)), "handoff": list(map(str, handoff))}))
+        host, roots, handoff, projects = policy()
+        print(json.dumps(dict(host=host, roots=list(map(str, roots)), handoff=list(map(str, handoff)),
+                              projects=projects)))
+    elif args.action == "environment":
+        try:
+            print(json.dumps(environment(args.root, args.core)))
+        except (OSError, KeyError, ValueError):
+            sys.exit("Native execution unavailable. Check the project and the desktop SSH connection.")
     elif not args.host and not args.root:
         watch(args.pid, None, None)
     elif not args.host or not args.root:
@@ -350,4 +422,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     main()

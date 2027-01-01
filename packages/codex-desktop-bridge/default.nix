@@ -11,7 +11,7 @@
 }:
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "codex-desktop-bridge";
-  version = "0.2.0";
+  version = "0.3.0";
   src = ./.;
   nativeBuildInputs = [ makeWrapper ];
   dontBuild = true;
@@ -23,7 +23,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
   '';
   installPhase = ''
     mkdir -p "$out/lib/desktop-bridge" "$out/bin"
-    cp -R bridge.py peer.py marketplace "$out/lib/desktop-bridge/"
+    cp -R bridge.py environments.py peer.py marketplace "$out/lib/desktop-bridge/"
     makeWrapper ${lib.getExe python3} "$out/bin/codex-desktop-bridge" \
       --add-flags "-I $out/lib/desktop-bridge/bridge.py" \
       --prefix PATH : ${
