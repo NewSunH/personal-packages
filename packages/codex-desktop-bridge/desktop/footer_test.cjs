@@ -31,18 +31,21 @@ async function render({host='local',compact=false,enabled=true,connected=true,st
     if(first) states[key]=value;
     return [states[key],x=>{states[key]=x;}];
   }};
+  const family={kind:'readable-family'};
   const deps={
-    Kkz8:js, PsLZ:react, acXn:{}, MnrL:{bridgeProjects:'policy'},KQsa:{g:()=>scope,y:key=>key==='policy'?(enabled?policy:null):(connected?[{hostId:remote}]:[])},
-    F9p5:{K:()=>({hostId:host,hostConfig:{...local,id:host},cwd})},wEbs:{},udaI:{U:()=>status?{status}:null},
-    slS7:{v:()=>local},YDmo:{V:()=>({request:async({params})=>{
-      assert.equal(params.hostConfig.id,'local');
-      return {origins:[{dir:cwd,root:cwd,desktopBridgeRemote:enabled?remote:undefined}]};
-    }})},G6yb:{A:'menu',m:{Item:'item',Title:'title'}},mIrB:{$:'button'},zi5V:{Ms:x=>x},
+    Kkz8:js, PsLZ:react, acXn:{}, MnrL:{bridgeProjects:family},
+    KQsa:{g:()=>scope,y:value=>value,_(value,key){
+      assert.equal(value,family);
+      assert.equal(key,undefined);
+      return enabled?policy:null;
+    }},
+    F9p5:{K:()=>({hostId:host,cwd})},wEbs:{x:connected?[{hostId:remote}]:[]},
+    udaI:{U:()=>status?{status}:null},G6yb:{A:'menu',m:{Item:'item',Title:'title'}},
+    mIrB:{$:'button'},zi5V:{Ms:x=>x},
     KQ0l:{q:(_,modal,props)=>{called=props;}},YxuU:{R:'modal'},XXLg:{},GJLY:{},
   };
   const ctx={desktopBridge:require('./environments.cjs')(),n:key=>deps[key],o:js,a:cache,l:{g:()=>scope,W:()=>null},eR:{},i:{L:()=>false},
-    rf:{m:()=>thread},eU:{},aQ:{V:'permissions'},
-    window:{addEventListener:(k,f)=>{listeners[k]=f;},removeEventListener:k=>{delete listeners[k];}}};
+    rf:{m:()=>thread},eU:{},aQ:{V:'permissions'}};
   const rb=vm.runInNewContext(code+'\nrb',ctx);
   const {props:{children:[approval,control]}}=rb({conversationId:thread,hideLabel:compact});
   assert.equal(approval.type,'permissions');
