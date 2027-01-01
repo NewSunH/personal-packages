@@ -133,4 +133,5 @@ if (require.main===module) {
       ['--input-type='+ (file===workerPath?'commonjs':'module'),'--check'],{input:content});
     fs.writeFileSync(file,content);
   }
+  run('signals_test.cjs',chunks.renderer,chunks.footer,chunks.signals);
 }

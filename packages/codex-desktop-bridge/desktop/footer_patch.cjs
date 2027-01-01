@@ -7,7 +7,8 @@ function DesktopBridgeFooter({id, compact}) {
   const scope = atoms.g(n('acXn').P);
   const {cwd,hostId}=n('F9p5').K(id??null);
   const hosts=atoms.y(n('wEbs').x);
-  const policy=atoms.y(n('MnrL').bridgeProjects);
+  // Subscribe to the same unkeyed family member that the sidebar reads.
+  const policy=atoms._(n('MnrL').bridgeProjects,undefined);
   const status=n('udaI').U(id??'')?.status;
   const busy=status==='queued'||status==='running';
   const [open,setOpen] = React.useState(false);

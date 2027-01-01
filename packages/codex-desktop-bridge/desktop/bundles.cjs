@@ -5,6 +5,7 @@ const acorn = require('internal/deps/acorn/acorn/dist/acorn');
 const fs = require('node:fs');
 const path = require('node:path');
 const signatures={
+  signals:['KQsa:(function(','Pv0t:(function('],
   renderer:['localConversation.moveToHostWorktree.error.rolloutMissing'],
   sidebar:['sidebarElectron.archiveProjectThreads','localConversation.moveToLocal.warning.threadSwitchFailed'],
   footer:['localConversation.moveToHostWorktree.modal.detachedSubtitleExistingWorktree'],
@@ -35,7 +36,7 @@ function findModules(folder) {
     }
   }
   for(const k of Object.keys(signatures)) if(!hits[k]) throw Error('Missing Desktop module: '+k);
-  if(new Set(Object.values(hits)).size!==4)throw Error('Desktop module layout changed');
+  if(new Set(Object.values(hits)).size!==Object.keys(signatures).length)throw Error('Desktop module layout changed');
   return hits;
 }
 module.exports={findModules,modules};
