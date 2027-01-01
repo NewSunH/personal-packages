@@ -15,6 +15,7 @@ function load(source) {
   assert.ok(start >= 0 && end > start);
   return vm.runInNewContext('({' + source.slice(start,end) + '}).mQ8f', {
     crypto: {randomUUID: () => 'test-key'},
+    desktopBridgeProjects: async()=>({host:'example',handoff:[root],projects:[]}),
   });
 }
 const handoff = load(patched);
@@ -39,7 +40,7 @@ async function execute(opts = {}, module = handoff) {
     if (method !== 'move-thread-to-host-worktree') throw Error('Unknown Git call: ' + method);
     if (opts.deny) return {status:'error',message:'denied'};
     const path = params.desktopBridgeSamePath ? root : '/worktree';
-    return {status:'success', rolloutPath:staged, session:params.desktopBridgePaged ? session : undefined,
+    return {status:'success', rolloutPath:staged, session,archived:opts.archived,
       desktopBridgeSamePath:params.desktopBridgeSamePath, worktreeGitRoot:path, worktreeWorkspaceRoot:path};
   }};
   const deps = {
@@ -56,15 +57,20 @@ async function execute(opts = {}, module = handoff) {
       return {conversationId:opts.failure==='same-id'?'source':'target',
         synchronization:{status:opts.failure==='sync'?'failed':'success'}};
     }},
-    tR6j:{V:(_,host)=>({async sendRequest(method,params) {
+    qFGj:{Ky:(_,id,host)=>note('host',id,host)},RjUI:{D:1},
+    tR6j:{V:(_,host)=>({ensureConversationFirstPage:async id=>note('load',id,host),async sendRequest(method,params) {
       note(method,host,params);
       if (opts.failure===method) throw Error('failed ' + method);
+      if (method==='thread/read') return {thread:{id:'source',status:{type:opts.active?'active':'idle'},
+        cwd:root,path:opts.missing?'':rollout,projectId:opts.newProject?'created':'match'}};
+      if (method.endsWith('/list')&&method!=='project/list') return {data:opts.pending&&method==='thread/queue/list'?['job']:[]};
+      if (method==='thread/resume') return {thread:{id:'source',path:session,cwd:root}};
       if (method==='project/list') return {data:[
         {id:'wrong',roots:[{path:'/other'},{path:root}]},
         ...opts.newProject ? [] : [{id:'match',roots:[{path:root}]}],
       ]};
       if (method==='project/create') return {project:{id:'created'}};
-      if (['thread/metadata/update','thread/archive'].includes(method)) return {};
+      if (['thread/metadata/update','thread/archive','thread/unarchive','thread/name/set'].includes(method)) return {};
       throw Error('Unknown RPC: ' + method);
     }})},
   };
@@ -90,58 +96,47 @@ test('parsed bundle and anchor drift', () => {
   assert.throws(()=>renderer(patched));
   assert.throws(()=>renderer(original.replace('mQ8f:(function(','changed:(function(')));
 });
-for (const reverse of [false,true]) {
-  test('paginated, no branch, existing project: ' + (reverse?'SSH to local':'local to SSH'), async () => {
-    const {result,get,from,to,order} = await execute({reverse});
-    assert.deepEqual(result,{status:'success',conversationId:'target'});
-    assert.equal(get('git-origins')[1].hostConfig.id,ssh.id);
-    const req = get('move-thread-to-host-worktree')[1];
+for (const reverse of [false,true]) for (const archived of [false,true]) {
+  test('same id '+(reverse?'SSH to local':'local to SSH')+(archived?' returning':' first'), async()=>{
+    const {result,get,from,to,order}=await execute({reverse,archived});
+    assert.deepEqual(result,{status:'success',conversationId:'source',desktopBridgeHost:to.id});
+    const req=get('move-thread-to-host-worktree')[1];
     assert.equal(req.desktopBridgeSamePath,true);
-    assert.equal(req.desktopBridgePaged,true);
     assert.equal(req.desktopBridgeThread,'source');
     assert.equal(req.sourceRolloutPath,rollout);
-    assert.equal(req.sourceCwd,root);
-    assert.equal(req.destinationWorkspaceRoot,root);
-    assert.equal(req.destinationWorktreeGitRoot,null);
-    assert.equal(req.destinationWorktreeWorkspaceRoot,null);
-    assert.equal(req.stashDestinationWorktree,false);
-    assert.deepEqual(get('fork'),['fork',to.id,{sourceConversationId:'source',sourceHostId:from.id,
-      rolloutPath:session,cwd:root,workspaceRoots:[root],addForkedSyntheticItem:false}]);
-    assert.deepEqual(get('thread/metadata/update'),['thread/metadata/update',to.id,{threadId:'target',projectId:'match'}]);
-    assert.deepEqual(get('thread/archive'),['thread/archive',to.id,{threadId:'source'}]);
-    assert.ok(order.indexOf('thread/metadata/update') < order.indexOf('thread/archive'));
-    assert.deepEqual(get('target'),['target','target',{hostId:to.id,root,cwd:root}]);
-    assert.equal(get('cleanup-host-handoff-transfer')[1].rolloutPath,staged);
-    for(const op of ['worktrees','reuse','owner','branch','failed','project/create']) assert.ok(!get(op),op);
-    for(const op of ['title','comments','pins','browser','done']) assert.ok(get(op),op);
+    assert.equal(get('thread/archive')[1],from.id);
+    assert.equal(!!get('thread/unarchive'),archived);
+    assert.equal(get('thread/resume')[2].path,session);
+    assert.deepEqual(get('thread/metadata/update'),['thread/metadata/update',to.id,{threadId:'source',projectId:'match'}]);
+    assert.ok(order.indexOf('thread/archive')<order.indexOf('move-thread-to-host-worktree'));
+    assert.ok(order.indexOf('thread/metadata/update')<order.indexOf('host'));
+    assert.deepEqual(get('host'),['host','source',to.id]);
+    assert.deepEqual(get('load'),['load','source',to.id]);
+    for(const op of ['fork','worktrees','reuse','owner','branch','failed','project/create']) assert.ok(!get(op),op);
   });
 }
-test('non-paged rollout uses staging path and creates missing target project', async () => {
-  const {result,get,to} = await execute({full:true,newProject:true});
+test('full history and first create use the same ID',async()=>{
+  const {result,get}=await execute({full:true,newProject:true});
   assert.equal(result.status,'success');
-  assert.equal(get('fork')[2].rolloutPath,staged);
-  assert.deepEqual(get('project/create'),['project/create',to.id,{name:'笔记',roots:[{path:root}],idempotencyKey:'test-key'}]);
   assert.equal(get('thread/metadata/update')[2].projectId,'created');
-  assert.equal(get('thread/archive'),undefined);
+  assert.ok(!get('fork'));
 });
 for(const [name,opts] of Object.entries({
   disabled:{origins:[]},otherPeer:{origins:[{dir:root,desktopBridgeRemote:'other'}]},
   wrongDir:{origins:[{dir:'/other',desktopBridgeRemote:ssh.id}]},differentRoot:{destination:'/other'},
-  missing:{missing:true},denied:{deny:true},
-})) test('refuse paginated ' + name,async()=>{
-  const {result,get} = await execute(opts);
+  missing:{missing:true},pending:{pending:true},active:{active:true},
+})) test('refuse '+name,async()=>{
+  const {result,get}=await execute(opts);
   assert.equal(result.status,'error');
-  if (!opts.deny) assert.ok(!get('move-thread-to-host-worktree'));
-  for(const op of ['fork','branch','owner','target','thread/archive','project/list']) assert.ok(!get(op),op);
+  for(const op of ['fork','branch','owner','target','thread/archive','move-thread-to-host-worktree']) assert.ok(!get(op),op);
 });
-for (const failure of ['fork','sync','same-id','project/list','project/create','thread/metadata/update','thread/archive']) {
-  test('abort and clean staging on ' + failure,async()=>{
-    const {result,get} = await execute({newProject:true,failure});
+for(const failure of ['project/list','project/create','thread/archive','thread/resume','thread/metadata/update','thread/name/set','copy']) {
+  test('abort and roll back on '+failure,async()=>{
+    const {result,get,from}=await execute({newProject:true,failure,deny:failure==='copy'});
     assert.equal(result.status,'error');
     assert.ok(get('failed'));
-    assert.equal(get('cleanup-host-handoff-transfer')[1].rolloutPath,staged);
-    for (const op of ['branch','owner','target','done','pins']) assert.ok(!get(op),op);
-    if(failure!=='thread/archive') assert.ok(!get('thread/archive'));
+    for (const op of ['fork','branch','owner','host','done','pins']) assert.ok(!get(op),op);
+    if(get('thread/archive')&&failure!=='thread/archive') assert.equal(get('thread/unarchive')[1],from.id);
   });
 }
 for (const failure of [undefined,'fork']) test('native behavior unchanged: ' + (failure||'success'), async()=>{

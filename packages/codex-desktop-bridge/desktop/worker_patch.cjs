@@ -7,7 +7,7 @@ async function transferRollout(params, from, to, source, target, uuid, signal, r
   const remote = from.isLocal ? to : from;
   const local = from.isLocal ? from : to;
   let step = 'prepare-host-transfer';
-  let created;
+  const created = [];
   try {
     report?.(step, 'started');
     signal?.throwIfAborted();
@@ -21,55 +21,41 @@ async function transferRollout(params, from, to, source, target, uuid, signal, r
         await desktopBridgeEnabled(cwd, remote.id) !== true) {
       throw Error('Same-path handoff requires two enabled, matching primary checkouts.');
     }
-    const directory = await cZ(to, uuid);
-    const rolloutPath = path.join(directory, 'rollout.jsonl');
-    report?.(step, 'completed');
+    const name = path.basename(params.sourceRolloutPath);
+    const uid = params.desktopBridgeThread;
+    const run = async (host,mode,prior=null,total=null) => {
+      const args = ['python3','-I','-c','@rollout@',mode,await host.codexHome(),
+        name,uid,cwd,uuid,JSON.stringify(prior),JSON.stringify(total)];
+      const result = await rV(await host.spawn({args,cwd,timeoutMs:30000}));
+      if (result.code !== 0) throw Error('聊天记录校验失败 · '+mode+' · '+result.stderr.trim().split(String.fromCharCode(10)).at(-1));
+      return JSON.parse(result.stdout);
+    };
+    report?.(step,'completed');
     step = 'transfer-host-artifacts';
-    report?.(step, 'started');
-    signal?.throwIfAborted();
-    await to.createDirectory(path.dirname(directory), {recursive: true});
-    await to.createDirectory(directory, {recursive: false});
-    created = directory;
-    await c0(params.sourceRolloutPath, from, rolloutPath, to, signal);
-    signal?.throwIfAborted();
-    let session;
-    if (params.desktopBridgePaged) {
-      // Paginated forks resolve their parent by id, not by the staging path.
-      // Publish a complete, never-overwritten parent with its original basename.
-      const home = await to.codexHome();
-      const name = path.basename(params.sourceRolloutPath);
-      const match = /^rollout-(\d{4})-(\d{2})-(\d{2})T[0-9-]+-([a-f0-9-]{36})\.jsonl$/.exec(name);
-      if (!match || match[4] !== params.desktopBridgeThread) throw Error('Invalid source rollout name');
-      session = path.join(home, 'sessions', ...match.slice(1, 4), name);
-      await to.createDirectory(path.dirname(session), {recursive:true});
-      const script = [
-        'import os, sys, json, filecmp',
-        'src, dst, uid, cwd = sys.argv[1:]',
-        'with open(src, "rb") as f: meta = json.loads(f.readline())["payload"]',
-        'if meta.get("id") != uid or meta.get("cwd") != cwd: sys.exit(2)',
-        'try: os.link(src, dst)',
-        'except FileExistsError:',
-        '    if os.path.islink(dst) or not os.path.isfile(dst) or not filecmp.cmp(src, dst, shallow=False): sys.exit(3)',
-      ].join('\n');
-      const saved = await rV(await to.spawn({args: ['python3','-I','-c',script,rolloutPath,session,match[4],cwd],
-                                             cwd, timeoutMs:10000}));
-      if (saved.code !== 0) throw Error('Could not publish session. Check for an existing target copy.');
+    report?.(step,'started');
+    const prior = await run(to,'probe');
+    const paths = [];
+    for(const host of [from,to]) {
+      const dir = await cZ(host,uuid);
+      await host.createDirectory(path.dirname(dir),{recursive:true});
+      await host.createDirectory(dir,{recursive:false});
+      created.push([host,dir]);
+      paths.push(path.join(dir,'delta'));
     }
-    report?.(step, 'completed');
-    // After the fork, Desktop's cleanup-host-handoff-transfer removes our copy.
-    return l$({status: 'success', desktopBridgeSamePath: true, rolloutPath, session,
-               worktreeGitRoot: target.root, worktreeWorkspaceRoot: cwd});
+    const total = await run(from,'export',prior);
+    if (total[0]!==prior[0]) await c0(paths[0],from,paths[1],to,signal);
+    signal?.throwIfAborted();
+    const result=await run(to,'publish',prior,total);
+    report?.(step,'completed');
+    return l$({status:'success',desktopBridgeSamePath:true,...result});
   } catch (error) {
-    let message = String(error?.message ?? error);
-    if (created) {
-      try {
-        await to.remove(created, {recursive: true, force: true});
-      } catch (cleanupError) {
-        message += ' (handoff cleanup failed: ' + String(cleanupError) + ')';
-      }
-    }
+    const message=String(error?.message??error);
     report?.(step, 'failed');
     return l$({status: 'error', error: 'same-path-handoff-failed', message});
+  } finally {
+    for (const [host,dir] of created) {
+      try { await host.remove(dir,{recursive:true,force:true}); } catch { /* Don't retry a committed copy. */ }
+    }
   }
 }
 
@@ -87,8 +73,10 @@ module.exports = function patch(src) {
       !['function c0(e,t,r,n,i)', 'function cZ(e,t)', 'function l$(e)'].every(s => src.includes(s))) {
     throw Error('Unsupported or already patched Desktop handoff worker');
   }
+  const script = require('node:fs').readFileSync(require('node:path').join(__dirname,'rollout.py'),'utf8');
+  const transfer = transferRollout.toString().replace("'@rollout@'",()=>JSON.stringify(script));
   const insert = `
-    if(e.desktopBridgeSamePath===true)return (${transferRollout})(e,r,n,l,u,o,i,s);
+    if(e.desktopBridgeSamePath===true)return (${transfer})(e,r,n,l,u,o,i,s);
     if(e.sourceCwd===e.destinationWorkspaceRoot && r.isLocal!==n.isLocal &&
        (r.isLocal?n:r).hostConfig.kind==="ssh") {
       // A stale renderer must not send an enabled pair down the Git path.
@@ -102,3 +90,6 @@ module.exports = function patch(src) {
   const validated = branch.replace(check, 'if(e.desktopBridgeSamePath!==true&&0===e.sourceBranch.trim().length)');
   return src.slice(0, src.indexOf(start)) + validated + insert + src.slice(at);
 };
+
+// Offline integration tests exercise the identical embedded program.
+module.exports.transferRollout = transferRollout;

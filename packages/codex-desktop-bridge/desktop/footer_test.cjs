@@ -22,15 +22,17 @@ test('composer and dialog anchors are unique',()=>{
   assert.ok(dialog.includes('desktopBridgeSamePath:e.desktopBridgeSamePath'));
 });
 async function render({host='local',compact=false,enabled=true,connected=true,status=null,thread=id}={}) {
-  let called=null, index=0, effect, first=true;
-  const states=[],listeners={};
+  let called=null, index=0, first=true;
+  const states=[];
+  const project={root:cwd,hosts:['local','lab'],defaultHost:'local'};
+  const policy={host:'lab',handoff:[cwd],projects:[project]};
   const react={useState(value){
     const key=index++;
     if(first) states[key]=value;
     return [states[key],x=>{states[key]=x;}];
-  },useEffect(fn){effect=fn;}};
+  }};
   const deps={
-    Kkz8:js, PsLZ:react, acXn:{}, KQsa:{g:()=>scope,y:()=>connected?[{hostId:remote}]:[]},
+    Kkz8:js, PsLZ:react, acXn:{}, MnrL:{bridgeProjects:'policy'},KQsa:{g:()=>scope,y:key=>key==='policy'?(enabled?policy:null):(connected?[{hostId:remote}]:[])},
     F9p5:{K:()=>({hostId:host,hostConfig:{...local,id:host},cwd})},wEbs:{},udaI:{U:()=>status?{status}:null},
     slS7:{v:()=>local},YDmo:{V:()=>({request:async({params})=>{
       assert.equal(params.hostConfig.id,'local');
@@ -38,31 +40,38 @@ async function render({host='local',compact=false,enabled=true,connected=true,st
     }})},G6yb:{A:'menu',m:{Item:'item',Title:'title'}},mIrB:{$:'button'},zi5V:{Ms:x=>x},
     KQ0l:{q:(_,modal,props)=>{called=props;}},YxuU:{R:'modal'},XXLg:{},GJLY:{},
   };
-  const ctx={n:key=>deps[key],o:js,a:cache,l:{g:()=>scope,W:()=>null},eR:{},i:{L:()=>false},
+  const ctx={desktopBridge:require('./environments.cjs')(),n:key=>deps[key],o:js,a:cache,l:{g:()=>scope,W:()=>null},eR:{},i:{L:()=>false},
     rf:{m:()=>thread},eU:{},aQ:{V:'permissions'},
     window:{addEventListener:(k,f)=>{listeners[k]=f;},removeEventListener:k=>{delete listeners[k];}}};
   const rb=vm.runInNewContext(code+'\nrb',ctx);
   const {props:{children:[approval,control]}}=rb({conversationId:thread,hideLabel:compact});
   assert.equal(approval.type,'permissions');
-  if(!thread)return control;
-  const draw=()=>{index=0;return control.type(control.props);};
-  assert.equal(draw(),null);
-  const dispose=effect(); first=false;
-  await new Promise(resolve=>setImmediate(resolve));
+  const draw=()=>{index=0;const r=control.type(control.props);first=false;return r;};
   const menu=draw();
-  if(!enabled){dispose();return menu;}
+  if(!enabled)return menu;
   assert.equal(menu.type,'menu');
   assert.equal(menu.props.triggerButton.type,'button');
   assert.equal(menu.props.triggerButton.props.children.props.children[1],compact?false:host==='local'?'本机':'lab');
   menu.props.onOpenChange(true);
   const opened=draw();
   assert.ok(opened.props.open);
-  opened.props.children[1].props.onSelect();
+  const items=opened.props.children;
+  const select=i=>{if(!items[i].props.disabled)items[i].props.onSelect();};
+  assert.equal(items.length,6);
+  assert.equal(items[1].props.disabled,true);
+  if(connected&&!status){
+    select(host==='local'?5:4);
+    const selected=draw().props.children.slice(4);
+    assert.ok(selected.every(i=>i.props.children.startsWith('✓')));
+    assert.ok(selected.every(i=>!i.props.disabled));
+  }
+  select(2);
+  if(!thread) {
+    assert.match(draw().props.children[1].props.children,/lab/);
+    assert.equal(ctx.desktopBridge.draft(project).core,'lab');
+  }
   enabled=false;
-  await listeners['desktop-bridge-changed']();
   assert.equal(draw(),null);
-  dispose();
-  assert.deepEqual(listeners,{});
   return called;
 }
 test('draft, disabled, busy, offline',async()=>{

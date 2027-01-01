@@ -1,7 +1,9 @@
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
+import socket
 import socketserver
 import subprocess
 import sys
@@ -13,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 import bridge
+import environments
 
 PLUGIN = bridge.MARKET / "plugins/desktop-bridge"
 spec = importlib.util.spec_from_file_location("mcp", PLUGIN / "mcp.py")
@@ -71,6 +74,108 @@ class Tests(unittest.TestCase):
         for sec in (0, 121, "30", True):
             with self.assertRaises(ValueError):
                 self.box.call("exec", {"timeout_sec": sec, "command": "true"})
+
+    def enable_project(self):
+        user = self.base / ".codex"
+        (user / "desktop-bridge").mkdir(parents=True)
+        (user / "desktop-bridge/config.toml").write_text('host="clab"')
+        (user / "config.toml").write_text(f'[projects."{self.root}"]\ntrust_level="trusted"')
+        config = self.root / ".codex/desktop-bridge.toml"
+        config.parent.mkdir()
+        config.write_text('[project]\nhosts=["local","clab"]')
+        return config
+
+    def test_project_policy(self):
+        marker = self.enable_project()
+        basic = marker.read_text()
+        project, = bridge.policy(self.base)[3]
+        self.assertEqual(project, dict(root=str(self.root), hosts=["local", "clab"], defaultHost="local",
+                                       roots={"local": [str(self.root)], "clab": [str(self.root)]}))
+        extra = self.base / "second"
+        extra.mkdir()
+        cfg = basic + ('\ndefault_host="clab"\n[environment.local]\nroots=["~/project","~/second"]'
+                       '\n[environment.clab]\nroots=["~/second","~/only-on-peer"]')
+        marker.write_text(cfg)
+        self.assertFalse(bridge.policy(self.base)[3])
+        with (self.base / ".codex/config.toml").open("a") as trust:
+            trust.write(f'\n[projects."{extra}"]\ntrust_level="trusted"')
+        project, = bridge.policy(self.base)[3]
+        self.assertEqual(project["roots"]["local"], [str(self.root), str(extra)])
+        self.assertEqual(project["roots"]["clab"], [str(self.root), str(extra), str(self.base / "only-on-peer")])
+        self.assertEqual(project["defaultHost"], "clab")
+        self.assertEqual(bridge.configured(self.base), ("clab", [self.root], [self.root]))
+        for bad in (basic + '\nenabled=false\n[handoff]\nenabled=true\nstrategy="same-path"'
+                    '\n[environment]\nhosts=["local","clab"]',
+                    cfg.replace('"clab"', '"other"', 1), cfg.replace('default_host="clab"', 'default_host="x"'),
+                    cfg.replace("~/only-on-peer", "~/../x"), cfg.replace("~/second", "/"),
+                    cfg.replace("~/only-on-peer", "relative"), cfg.replace('"~/second"', '1')):
+            marker.write_text(bad)
+            self.assertEqual(bridge.policy(self.base), ("clab", [], [], []))
+
+    def test_native_transport(self):
+        # Exercise the real launcher, SSH payload, private socket and both relays.
+        # The fake server sends back its argv digest so the test can verify routing
+        # without exposing a capability token on either command line.
+        marker = self.enable_project()
+        fake = self.base / "codex"
+        fake.write_text(f"#!{sys.executable}\n" + """
+import socket, sys
+assert sys.argv[1:6] == ["exec-server", "--listen", "ws://127.0.0.1:0", "--ws-auth", "capability-token"]
+assert sys.argv[6] == "--ws-token-sha256"
+with socket.socket() as server:
+    server.bind(("127.0.0.1", 0))
+    server.listen()
+    print("ws://127.0.0.1:" + str(server.getsockname()[1]), flush=True)
+    while True:
+        with server.accept()[0] as client:
+            client.sendall(sys.argv[7].encode())
+""")
+        fake.chmod(0o700)
+        ssh = self.base / "ssh.py"
+        ssh.write_text("""
+import os, shlex, sys
+for direction in ("-L", "-R"):
+    origin, destination = sys.argv[sys.argv.index(direction)+1].split(":")
+    os.symlink(destination, origin)
+_, *args = shlex.split(sys.argv[-1])
+os.execv(sys.executable, [sys.executable, *args])
+""")
+        def invoke(*args):
+            return subprocess.run([sys.executable, "-IB", str(Path(bridge.__file__)), *args],
+                                  text=True, capture_output=True, timeout=5)
+
+        with patch.dict(os.environ, HOME=str(self.base), XDG_RUNTIME_DIR=str(self.base), PATH=str(self.base)):
+            session = bridge.runtime_dir() / "session"
+            endpoint = session.parent / "environment.sock"
+            session.mkdir()
+            remote = self.base / "remote"
+            remote.mkdir()
+            with environments.watch("clab", [sys.executable, str(ssh)], session, remote):
+                for _ in range(100):
+                    if endpoint.exists():
+                        break
+                    time.sleep(0.03)
+                self.assertTrue(endpoint.is_socket())
+                self.assertNotIn("authBearerToken", invoke("projects").stdout)
+                for core, target in [("local", "bridge-clab"), ("remote-ssh-discovered:clab", "bridge-desktop")]:
+                    result = invoke("environment", str(self.root), core)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    opt = json.loads(result.stdout)
+                    self.assertRegex(opt["environmentId"], rf"^{target}-[a-f0-9]{{8}}$")
+                    again = invoke("environment", str(self.root), core)
+                    self.assertEqual(json.loads(again.stdout)["environmentId"], opt["environmentId"])
+                    prefix, _, port = opt["execServerUrl"].rpartition(":")
+                    self.assertEqual(prefix, "ws://127.0.0.1")
+                    with socket.create_connection(("127.0.0.1", int(port)), timeout=2) as client:
+                        with client.makefile("rb") as reply:
+                            self.assertEqual(reply.read(), hashlib.sha256(opt["authBearerToken"].encode()).hexdigest().encode())
+                for path, host in [(self.root, "other"), (self.base, "local")]:
+                    self.assertNotEqual(invoke("environment", str(path), host).returncode, 0)
+                marker.unlink()
+                self.assertNotEqual(invoke("environment", str(self.root), "clab").returncode, 0)
+            self.assertFalse(endpoint.exists())
+            self.assertFalse(list(session.iterdir()))
+            self.assertFalse(list(remote.iterdir()))
 
     def test_detection(self):
         for pid, name, parent in [(2, "ChatGPT", 1), (3, "ssh", 2)]:

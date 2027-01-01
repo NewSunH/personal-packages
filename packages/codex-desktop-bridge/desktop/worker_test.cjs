@@ -10,7 +10,7 @@ const src = patch(original);
 const cwd = '/workspace/repo';
 const remoteId = 'remote-ssh-discovered:example';
 const directory = '/codex/handoffs/mock-id';
-const copy = directory + '/rollout.jsonl';
+const copy = directory + '/delta';
 const data = Buffer.from('{"type":"message","value":"测试"}\n');
 
 // Exercise the actual worker cases and copy helpers. No Desktop, SSH or Git
@@ -38,14 +38,25 @@ function fixture(opts = {}) {
   const [from, to] = opts.reverse ? [ssh, local] : [local, ssh];
   const params = {
     sourceCwd:cwd, destinationWorkspaceRoot:cwd, sourceRolloutPath:'/codex/sessions/source.jsonl',
-    sourceBranch:'topic', desktopBridgeSamePath:true, ...opts.params,
+    sourceBranch:'topic', desktopBridgeSamePath:true,desktopBridgeThread:'uuid', ...opts.params,
   };
   for (const h of [from, to]) {
     h.platformPath = () => path;
     h.codexHome = () => '/codex';
+    h.createDirectory=async()=>{};
+    h.remove=async dir=>removed.push(dir);
+    h.spawn=async({args})=>{
+      const step=args[4];
+      assert.equal(args[7],'uuid');
+      assert.equal(args[8],cwd);
+      if (opts.failure===step) return {code:1,stderr:'failed'};
+      const values={probe:[0,""],export:[data.length,'digest'],publish:{session:'/dst',bytes:data.length}};
+      assert.equal(h===from,step==='export');
+      return {code:0,stdout:JSON.stringify(values[step])};
+    };
   }
   Object.assign(from, {
-    async readFile(file) {assert.equal(file, params.sourceRolloutPath); return data;},
+    async readFile(file) {assert.equal(file,copy); return data;},
   });
   Object.assign(to, {
     async createDirectory(dir, {recursive}) {
@@ -99,14 +110,11 @@ for (const reverse of [false, true]) {
     const result = await f.run();
     assert.equal(result.status, 'success', result.message);
     assert.equal(result.desktopBridgeSamePath, true);
-    assert.equal(result.worktreeGitRoot, cwd);
-    assert.equal(result.worktreeWorkspaceRoot, cwd);
-    assert.equal(result.rolloutPath, copy);
+    assert.equal(result.session,'/dst');
+    assert.equal(result.bytes,data.length);
     assert.deepEqual(f.calls, [[cwd, remoteId]]);
-    assert.deepEqual([...f.files], [[copy,data]]);
     assert.deepEqual(f.events.at(-1), ['transfer-host-artifacts','completed']);
-    assert.equal((await f.cleanup()).success, true);
-    assert.deepEqual(f.removed, [directory]);
+    assert.deepEqual(f.removed,[directory,directory]);
     assert.equal(f.files.size, 0);
   });
 }
@@ -119,13 +127,13 @@ for (const [label, opts] of Object.entries({
   reuse:{params:{destinationWorktreeGitRoot:cwd, destinationWorktreeWorkspaceRoot:cwd}},
   stash:{params:{stashDestinationWorktree:true}}, sameHost:{host:{id:'local', isLocal:true}},
   notSSH:{host:{hostConfig:{kind:'wsl'}}}, collision:{collision:true},
-  ioError:{ioError:true}, abort:{abort:true},
+  ioError:{ioError:true}, abort:{abort:true}, probe:{failure:'probe'}, export:{failure:'export'}, publish:{failure:'publish'},
 })) {
   test(label, async () => {
     const f = fixture(opts);
     assert.equal((await f.run()).status, 'error');
     assert.equal(f.files.size, 0);
-    assert.deepEqual(f.removed, opts.ioError || opts.abort ? [directory] : []);
+    assert.deepEqual(f.removed, opts.ioError || opts.abort || ['export','publish'].includes(label) ? [directory,directory] : opts.collision?[directory]:[]);
   });
 }
 test('policy lookup failure blocks a stale renderer', async () => {
@@ -136,41 +144,4 @@ test('unconfigured native handoff reaches original code without performing Git',
   // First git snapshot call will encounter the intentionally absent mock method.
   await assert.rejects(f.run(), /nb is not defined/);
   assert.deepEqual(f.events[0], ['prepare-host-transfer','started']);
-});
-const thread = '00000000-0000-4000-8000-000000000000';
-const filename = 'rollout-2026-12-31T16-42-20-' + thread + '.jsonl';
-const paged = {desktopBridgePaged:true, desktopBridgeThread:thread, sourceBranch:'',
-               sourceRolloutPath:'/other/sessions/2026/12/31/'+filename};
-test('branchless paginated transfer and identical retry, never overwrite', async () => {
-  const {spawnSync} = require('node:child_process');
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'bridge-test-'));
-  const src = dir+'/copy', dst=dir+'/parent';
-  const payload = id=>JSON.stringify({payload:{id,cwd}})+'\n';
-  fs.writeFileSync(src,payload(thread));
-  const host={async spawn({args}) {
-    assert.equal(args[4],copy);
-    assert.equal(args[5],'/codex/sessions/2026/12/31/'+filename);
-    const p=spawnSync(args[0],[...args.slice(1,4),src,dst,...args.slice(6)],{encoding:'utf8'});
-    assert.ifError(p.error);
-    return {code:p.status};
-  }};
-  try {
-    for (const reverse of [true,false]) {
-      const result=await fixture({params:paged,host,reverse}).run();
-      assert.equal(result.status,'success',result.message);
-      assert.equal(result.session,'/codex/sessions/2026/12/31/'+filename);
-    }
-    fs.unlinkSync(src);
-    for (const content of [payload(thread)+'other',payload('wrong')]) {
-      fs.writeFileSync(src,content);
-      const result=await fixture({params:paged,host}).run();
-      assert.equal(result.status,'error');
-      assert.equal(fs.readFileSync(dst,'utf8'), payload(thread));
-    }
-  } finally { fs.rmSync(dir,{recursive:true}); }
-});
-test('unrelated parent rejected before publishing',async()=>{
-  const f=fixture({params:{...paged,desktopBridgeThread:'not-the-same'}});
-  assert.equal((await f.run()).status,'error');
-  assert.deepEqual(f.removed,[directory]);
 });
