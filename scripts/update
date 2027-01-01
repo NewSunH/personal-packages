@@ -5,7 +5,7 @@ set -euo pipefail
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-for command_name in curl jq nix; do
+for command_name in curl gzip jq nix; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
     echo "required command not found: $command_name" >&2
     exit 1
@@ -171,6 +171,46 @@ update_codex() {
   write_source packages/codex/source.json "$version" "$url" "$hash"
 }
 
+update_chatgpt() {
+  local origin=https://persistent.oaistatic.com
+  local base="$origin/codex-app-prod/linux/deb"
+  local target=packages/chatgpt/source.json
+  local index version file sha manifest runtime url digest temporary
+  local -a fetch=(curl --fail --location --silent --show-error --retry 3 --max-time 90)
+
+  echo "Updating ChatGPT and its Linux x64 primary runtime..."
+  index="$("${fetch[@]}" "$base/dists/stable/main/binary-amd64/Packages.gz" | gzip -dc)"
+  # Require one exact amd64 record. Do not accept alternate origins from metadata.
+  version="$(sed -n 's/^Version: //p' <<<"$index")"
+  file="$(sed -n 's/^Filename: //p' <<<"$index")"
+  sha="$(sed -n 's/^SHA256: //p' <<<"$index")"
+  if [[ "$(sed -n 's/^Package: //p' <<<"$index")" != chatgpt ||
+        "$(sed -n 's/^Architecture: //p' <<<"$index")" != amd64 ||
+        ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ||
+        "$file" != "pool/main/c/chatgpt/chatgpt_${version}_amd64.deb" ||
+        ! "$sha" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "Unexpected ChatGPT stable amd64 index" >&2
+    return 1
+  fi
+
+  manifest="$("${fetch[@]}" "$origin/codex-primary-runtime/latest/linux-x64/LATEST.json")"
+  runtime="$(jq -er '.bundleVersion | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' <<<"$manifest")"
+  url="$origin/codex-primary-runtime/$runtime/codex-primary-runtime-linux-x64-$runtime.tar.xz"
+  digest="$(jq -er --arg url "$url" '
+    select(.format == "tar.xz" and .archiveUrl == $url)
+    | .archiveSha256 | select(test("^[0-9a-fA-F]{64}$"))
+  ' <<<"$manifest")"
+  sha="$(nix hash convert --hash-algo sha256 --from base16 --to sri "$sha")"
+  digest="$(nix hash convert --hash-algo sha256 --from base16 --to sri "$digest")"
+  echo "Checking ChatGPT $version with primary runtime $runtime"
+  temporary="$(mktemp "${target}.XXXXXX")"
+  jq -n --arg version "$version" --arg url "$base/$file" --arg hash "$sha" \
+    --arg runtime "$runtime" --arg archive "$url" --arg digest "$digest" \
+    '{ version: $version, src: {url: $url, hash: $hash},
+       primaryRuntime: {version: $runtime, src: {url: $archive, hash: $digest}} }' > "$temporary"
+  mv "$temporary" "$target"
+}
+
 update_doq() {
   local commit package_file rev date upstream_version version url hash
 
@@ -267,12 +307,11 @@ update_scrolloverview() {
   write_git_source packages/scrolloverview/source.json "$version" "$rev" "$hash"
 }
 
-update_all() {
+update_packages() {
   update_apple_emoji
   update_naiveproxy
   update_ariang
   update_classin
-  update_codex
   update_doq
   update_hyprexpo
   update_scrolloverview
@@ -288,7 +327,12 @@ fi
 for target in "$@"; do
   case "$target" in
     all)
-      update_all
+      update_packages
+      update_codex
+      update_chatgpt
+      ;;
+    packages)
+      update_packages
       ;;
     apple-emoji)
       update_apple_emoji
@@ -304,6 +348,9 @@ for target in "$@"; do
       ;;
     codex)
       update_codex
+      ;;
+    chatgpt)
+      update_chatgpt
       ;;
     doq)
       update_doq
@@ -325,7 +372,7 @@ for target in "$@"; do
       ;;
     *)
       echo "unknown target: $target" >&2
-      echo "expected one of: all, apple-emoji, naiveproxy, ariang, classin, codex, doq, hyprexpo, scrolloverview, uosc-danmaku, rime-gram, rime-schema" >&2
+      echo "expected one of: all, packages, apple-emoji, naiveproxy, ariang, classin, codex, chatgpt, doq, hyprexpo, scrolloverview, uosc-danmaku, rime-gram, rime-schema" >&2
       exit 2
       ;;
   esac
